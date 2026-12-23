@@ -55,3 +55,13 @@ Unofficial LineageOS 13.0 (CyanogenMod 13.0) port for the **Wiko Highway 4G** (T
 
 - Kernel modifications: GPLv2
 - Android device tree / HAL / shims / patches: Apache License 2.0
+
+## Source Repositories (Spider Web)
+
+| Repository | Description |
+|---|---|
+| [lineage-13.0-s9321](https://github.com/momochisoundpost/lineage-13.0-s9321) | Hub, release builds, MD5 checksums, and [TECHNICAL_WRITEUP.md](TECHNICAL_WRITEUP.md) |
+| [android_device_wiko_s9321](https://github.com/momochisoundpost/android_device_wiko_s9321) | Device tree, SELinux policy, rootdir (stab.ceres, init.ceres.rc), and all LD_SHIM_LIBS shims |
+| [android_hardware_nvidia_power](https://github.com/momochisoundpost/android_hardware_nvidia_power) | Tegra 4i Power HAL (
+vpowerhal.cpp, POWER_HINT_SET_PROFILE, persistent PM QoS, gr3d scaling) |
+| [s9321-cm13-patches](https://github.com/momochisoundpost/s9321-cm13-patches) | Linux 3.4.65 kernel diff, rameworks/native, rameworks/base, system/netd, and Settings Power Plan UI |
