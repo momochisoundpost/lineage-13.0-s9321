@@ -1,0 +1,10 @@
+﻿out/
+out_cm13/
+*.img
+*.zip
+*.md5sum
+*.apk
+stock_dump/
+vendor/
+*.bak
+*.subagent_bak
