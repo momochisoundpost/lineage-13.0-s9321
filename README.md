@@ -1,69 +1,101 @@
-# LineageOS 13.0 (Android 6.0.1) for Wiko Highway 4G (`s9321` / Tegra 4i `T148`)
+# LineageOS 13.0 for NVIDIA Tegra 4i (`s9321` / Wiko Highway 4G)
 
-Unofficial LineageOS 13.0 (CyanogenMod 13.0) port for the **Wiko Highway 4G** (Tinno ODM `s9321`, board `ceres`, **NVIDIA Tegra 4i `T148` / `SL460N`**, Linux `3.4.65`), running in **SELinux Enforcing** mode with full NVIDIA hardware acceleration and zero restarting services.
+**After 10 years on Android 4.4.2 KitKat, NVIDIA Tegra 4i (`T148` / `SL460N`) finally runs modern Android 6.0.1 Marshmallow in full SELinux Enforcing mode with complete NVIDIA hardware acceleration.**
 
-> **Status:** Daily-drivable / Release build — `lineage-13.0-20261223-UNOFFICIAL-s9321.zip`
+This repository is the central hub, release archive, and reverse-engineering reference for bringing the **Wiko Highway 4G** (Tinno ODM `s9321`, board `ceres`) beyond KitKat — preserving 60.05 FPS 3D/HWC graphics, 1080p HW video decode/encode, 16 MP Camera ISP, Wi-Fi, Bluetooth, Audio, GPS, Icera i500 LTE modem/RIL, and multi-minute LP0 deep sleep using untouched KitKat vendor blobs via `LD_SHIM_LIBS` and targeted Linux `3.4.65` kernel backports.
 
-## Latest Release Checksums
+---
+
+## Latest Release
+
+- **Download:** [lineage-13.0-20261223-UNOFFICIAL-s9321](https://github.com/momochisoundpost/lineage-13.0-s9321/releases/tag/lineage-13.0-20261223-UNOFFICIAL-s9321)
 
 | File | MD5 |
 |---|---|
 | `lineage-13.0-20261223-UNOFFICIAL-s9321.zip` | `560c61a38ccab4fb88cfa3f25ab028d4` |
 | `boot.img` | `bacef09b43c3a477f72d2dd89998341c` |
 
-## What's Working
+---
 
-| Subsystem | Status | Notes |
+## What Makes Tegra 4i (`T148`) Hard — Key Reverse-Engineering Discoveries
+
+Tegra 4i (`T148`) was NVIDIA's only integrated LTE Cortex-A9 r4 SoC (4+1 SMP, 60-core ULP GeForce `gr3d` v3, on-die Icera i500 baseband) and was skipped by mainline Linux and modern AOSP trees. Bringing it from KitKat (API 19) to Marshmallow (API 23) required solving several non-obvious hardware and ABI breaks:
+
+1. **Undocumented Hybrid Hardware (`host1x03` + `gr3d` v3 + `MAX77660`):**
+   - `T148` mixes Cortex-A9 + relocated PL310 L2 (`0x50061000`) with Tegra K1-style relocated APB DMA (`0x60020000`), Audio AHUB (`0x70300000`), `I2C6` (`0x7000D100`), and `host1x03` (`48` syncpoints, sync reg base moved to `0x2100`).
+   - Stock `tegra148-ceres.dtb` is only a 1,161-byte 10-node stub; all board peripherals live in legacy C board files (`board-s9321*.c`).
+2. **Never `patchelf` KitKat Vendor Blobs (`LD_SHIM_LIBS` Only):**
+   - `patchelf` alters `PT_LOAD` alignment and trips Bionic's strict Marshmallow ELF loader. All vendor `.so` binaries remain untouched and are shimmed cleanly via `LD_SHIM_LIBS` in `init.ceres.rc`.
+3. **GLES `eglMakeCurrent()` Stack Overflow (`libnvcpl.so`):**
+   - Stock `libnvcpl.so` allocated a 48-byte stack buffer for KitKat `android::Parcel`, overflowing saved `r4` in `eglMakeCurrent()` on Marshmallow. Replaced with zero-`Parcel` C stubs (`libnvcpl.so` / `libcplconnectclient.so`).
+4. **Tegra HWC 1.1 Dual-Crash (`libshim_hwc.so`):**
+   - `hwcomposer.tegra.so` hardcoded `operator new(120)` (KitKat `sizeof(GraphicBuffer)`) causing heap corruption, and divided by `bytesPerPixel(format)` which returns `0` for planar YUV (`YV12`/`NV12`) on Marshmallow (`SIGFPE`). Intercepting `_Znwj(120)` and wrapping `bytesPerPixel` restores native `glcomposer` and dual-window Tegra DC overlays at **60.05 FPS** (with `-DDONT_USE_FENCE_SYNC` and triple-buffering).
+5. **1080p HW Video, Camera ISP, Audio, GPS & Icera i500 LTE (`libshim_{omx,camera,icu51,gps,ril}.so`):**
+   - Bridged `MemoryDealer` 2-arg → 3-arg ctor (`OMX.Nvidia.h264.{decode,encoder}`), `Singleton<SensorManager>` statics/ctors (Camera & GPS), ICU `_51` → `_55` + `/proc/asound/cards` parser (Audio), BoringSSL `CRYPTO_malloc` + `BIO_f_base64`, and `ifc_add_route` + `/modem` mountpoint (Icera i500 `rild`/`fild`).
+6. **Kernel `3.4.65` Backports & Fixes:**
+   - **SELinux Enforcing:** Backported policy v30 (`allowxperm`) + `SE_SBLABELSUPP` on `rootfs`/`debugfs`/`cgroup`.
+   - **Runtime Storage Permissions (`vold`):** Backported Linux 3.8 `/proc/<pid>/ns/mnt` + `setns(CLONE_NEWNS)`.
+   - **GPU Ceiling Fix (`pod_scaling.c`):** Fixed NVIDIA's `pod_scaling` devfreq governor unconditionally overwriting `df->max_freq` on every tick, enabling real GPU clock capping (`153.6–710.4 MHz`).
+   - **768 MB ZRAM & Display/Haptic Fixes:** Enabled `CONFIG_SWAP=y` + LZO `zram0`, permanently disabled SmartDimmer contrast washout in `nvsd.c`, and fixed the `max77660_haptic.c` mutex deadlock.
+
+> **Deep-Dive Documentation:**
+> - [TECHNICAL_WRITEUP.md](TECHNICAL_WRITEUP.md) — Detailed engineering breakdown of every kernel backport, binary shim, and framework patch.
+> - [TEGRA4I_HARDWARE_AND_ABI_REFERENCE.md](TEGRA4I_HARDWARE_AND_ABI_REFERENCE.md) — Complete T148 MMIO/IRQ/clock/powergate/I2C/GPIO map, `host1x03`/`gr3d` v3/`tegradc`/`nvmap` ioctls, Icera i500 BBC architecture, and Android 7.1+/Linux 4.x+ porting roadmap.
+
+---
+
+## Hardware Status
+
+| Subsystem | Status | Details |
 |---|---|---|
-| Display / 3D GPU / HWC | **Working (60.05 FPS)** | `glcomposer`, dual-window Tegra DC HW overlays (`libshim_hwc.so`), SmartDimmer washout disabled (`cmu=1`) |
-| HW Video Decode & Encode | **Working (1080p)** | `OMX.Nvidia.h264.decode` (NvMMLite TVMR/NVAVP) & `OMX.Nvidia.h264.encoder` (MSENC) via `libshim_omx.so` |
-| Camera & Flash/Torch | **Working (16 MP / 8 MP)** | Rear OV16825 + front IMX179 via `libshim_camera.so` |
-| Wi-Fi & Networking | **Working** | BCM43341, `pmf=0`, Linux 3.4 `netd` patch, clean-flash firmware symlinks, 112 updated root CAs |
+| Display / 3D GPU / HWC | **Working (60.05 FPS)** | `glcomposer`, dual-window Tegra DC overlays, SmartDimmer off (`cmu=1`) |
+| HW Video Decode & Encode | **Working (1080p)** | `OMX.Nvidia.h264.decode` (NvMMLite) & `OMX.Nvidia.h264.encoder` (MSENC) |
+| Camera & Flash/Torch | **Working (16 MP / 8 MP)** | Rear OV16825 + Front IMX179 + DW9714A VCM + SGM3780 flash |
+| Wi-Fi & Networking | **Working** | BCM43341, `pmf=0`, Linux 3.4 `netd` patch, 112 updated root CAs |
 | Bluetooth | **Working** | CM-13.0 `libbt-vendor.so` |
-| Audio & Mic | **Working** | MAX98090 (`I2C6 0x10`), `-6 dB` mic gain, `libshim_icu51.so` |
-| GPS | **Working** | Broadcom BCM4752 (`glgps_nvidiaTegra2android` + `libshim_gps.so`, `0x6 MSB MSA`) |
-| Cellular / LTE Modem & RIL | **Working** | Icera i500 BBC (`fild`, `rild`, `libril-icera.so` + `libshim_ril.so`) |
-| LP0 Deep Sleep & Thermals | **Working** | Multi-minute LP0 deep sleep, ~200 ms resume |
-| ZRAM Swap | **Working** | 768 MB LZO compressed swap (`CONFIG_SWAP=y`, `vm.swappiness=60`, `page-cluster=0`) |
-| Power Plan Settings | **Working** | NVIDIA Shield-style **Power Plan** applet (Max Performance / Optimized / Battery Saver / Custom CPU+GPU+core+LP limits) |
-| Modern Emojis | **Working** | Backported `NotoColorEmoji.ttf` v2.047 (CBDT bitmap format) |
-| Runtime Permissions (`vold`) | **Working** | Linux 3.8 `/proc/<pid>/ns/mnt` + `setns(CLONE_NEWNS)` kernel backport |
+| Audio & Mic | **Working** | MAX98090 (`I2C6 0x10`), `-6 dB` mic gain |
+| GPS | **Working** | Broadcom BCM4752 (`glgps_nvidiaTegra2android`, `0x6 MSB MSA`) |
+| Cellular / LTE & RIL | **Working** | Icera i500 BBC (`fild`, `rild`, `libril-icera.so`) |
+| Deep Sleep & Thermals | **Working** | Multi-minute LP0 deep sleep, ~200 ms resume |
+| ZRAM Swap | **Working** | 768 MB LZO compressed swap (`swappiness=60`, `page-cluster=0`) |
+| Power Plan | **Working** | NVIDIA Shield-style **Power Plan** Settings applet (Max Perf / Optimized / Battery Saver / Custom CPU+GPU+cores+LP) |
+| Emojis | **Working** | Backported **Noto Color Emoji v2.047** (CBDT bitmap font) |
 | SELinux | **Enforcing** | Cold-boot `Enforcing`, zero restarting services |
 
-## Known Notes
+---
 
-- **Camera2 API:** Defaults to standard legacy mode (`persist.tegra.camera2.manual=0`) for rock-solid compatibility with the stock camera app. An optional gated manual-sensor bridge (`nv-picture-iso`, `nv-exposure-time`, `nv-focus-position`) exists in the framework.
-- **microG on Android 6.0.1:** Use **microG GmsCore `v0.2.27.223616`** (or earlier). Newer `v0.3.x` builds can exceed Android 6.0's Binder transaction parcel limit during `ContactsProvider` scans and crash `android.process.acore`. Signature spoofing (`FAKE_PACKAGE_SIGNATURE`) is not patched into this build.
-- **App RAM usage:** The device has 2 GB LPDDR3. Heavy modern React Native / WebView apps (e.g., Discord 201.x using ~450 MB PSS alone) will cause UI jank; the ROM itself is lean (`system_server` ~58 MB, `SystemUI` ~50 MB).
-
-## Installation (TWRP)
-
-> **Warning:** **NEVER wipe, format, or overwrite the `MDM` partition (`mmcblk0p8`)** — it contains your device's modem calibration/NVRAM.
-
-1. Back up your data and verify you have TWRP installed in `SOS` (recovery).
-2. Boot into TWRP.
-3. For a clean flash: wipe **System**, **Cache**, **Dalvik / ART Cache**, and **Data** (do **not** touch `MDM`).
-4. Flash `lineage-13.0-20261223-UNOFFICIAL-s9321.zip`.
-5. Reboot to system. First boot takes ~1–2 minutes to optimize Dalvik cache.
-
-## Technical Details & Source Structure
-
-- [TECHNICAL_WRITEUP.md](TECHNICAL_WRITEUP.md) — full reverse-engineering summary (kernel backports, `LD_SHIM_LIBS` binary shims, Power HAL/GPU fix, framework patches).
-- Proprietary blobs are **not** included; extract them from your own stock `S9321_PR_KK_WIKO_FR_02_17` firmware using `extract-files.sh`.
-
-## License
-
-- Kernel modifications: GPLv2
-- Android device tree / HAL / shims / patches: Apache License 2.0
-
-## Source Repositories (Spider Web)
+## Source Repositories
 
 | Repository | Description |
 |---|---|
-| [lineage-13.0-s9321](https://github.com/momochisoundpost/lineage-13.0-s9321) | Hub, release builds, MD5 checksums, and [TECHNICAL_WRITEUP.md](TECHNICAL_WRITEUP.md) |
-| [android_device_wiko_s9321](https://github.com/momochisoundpost/android_device_wiko_s9321) | Device tree, SELinux policy, rootdir (stab.ceres, init.ceres.rc), and all LD_SHIM_LIBS shims |
-| [android_hardware_nvidia_power](https://github.com/momochisoundpost/android_hardware_nvidia_power) | Tegra 4i Power HAL (
-vpowerhal.cpp, POWER_HINT_SET_PROFILE, persistent PM QoS, gr3d scaling) |
-| [s9321-cm13-patches](https://github.com/momochisoundpost/s9321-cm13-patches) | Linux 3.4.65 kernel diff, rameworks/native, rameworks/base, system/netd, and Settings Power Plan UI |
-| [android_kernel_wiko_s9321](https://github.com/momochisoundpost/android_kernel_wiko_s9321) | Full Linux `3.4.65` kernel source (SELinux v30, `/proc/<pid>/ns/mnt`, ZRAM, `pod_scaling.c` GPU `max_freq` fix) |
-| [proprietary_vendor_wiko_s9321](https://github.com/momochisoundpost/proprietary_vendor_wiko_s9321) | Full `vendor/wiko/s9321` proprietary blobs & makefiles |
+| [lineage-13.0-s9321](https://github.com/momochisoundpost/lineage-13.0-s9321) | Central hub, release builds, checksums, and reverse-engineering documentation |
+| [android_kernel_wiko_s9321](https://github.com/momochisoundpost/android_kernel_wiko_s9321) | Complete Linux `3.4.65` kernel source with SELinux v30, `/proc/<pid>/ns/mnt`, ZRAM, and `pod_scaling.c` GPU fixes |
+| [android_device_wiko_s9321](https://github.com/momochisoundpost/android_device_wiko_s9321) | Device tree, `BoardConfig.mk`, `rootdir/`, `sepolicy/`, `libnvcpl/`, and all `LD_SHIM_LIBS` shims |
+| [proprietary_vendor_wiko_s9321](https://github.com/momochisoundpost/proprietary_vendor_wiko_s9321) | Proprietary vendor blobs and makefiles (`s9321` / `ceres`) |
+| [android_hardware_nvidia_power](https://github.com/momochisoundpost/android_hardware_nvidia_power) | Tegra 4i Power HAL (`nvpowerhal.cpp`, `POWER_HINT_SET_PROFILE`, persistent PM QoS, `gr3d` scaling) |
+| [s9321-cm13-patches](https://github.com/momochisoundpost/s9321-cm13-patches) | Clean `git diff` patches for `frameworks/native`, `frameworks/base`, `system/netd`, `packages/apps/Settings`, and `Settings_PowerPlan/` |
+
+---
+
+## Installation (TWRP)
+
+> **CRITICAL WARNING:** **NEVER wipe, format, or overwrite the `MDM` partition (`mmcblk0p8`).** It holds your device's modem calibration/NVRAM.
+
+1. Ensure TWRP recovery is installed on `SOS`.
+2. Boot into TWRP.
+3. For a clean flash: wipe **System**, **Cache**, **Dalvik / ART Cache**, and **Data** (leave `MDM` untouched).
+4. Flash `lineage-13.0-20261223-UNOFFICIAL-s9321.zip`.
+5. Reboot to system (first boot takes ~1–2 minutes for Dalvik optimization).
+
+### Tips & Known Notes
+- **microG on Android 6.0.1:** Use **microG GmsCore `v0.2.27.223616`** (or earlier). Newer `v0.3.x` builds exceed Android 6.0's Binder transaction buffer during `ContactsProvider` scans and crash `android.process.acore`. Signature spoofing (`FAKE_PACKAGE_SIGNATURE`) is not patched into this build.
+- **2 GB RAM Tuning:** Heavy modern apps (e.g., Discord 201.x at ~450 MB PSS) will saturate 2 GB LPDDR3; lightweight/older API 23 clients and NewPipe run smoothly.
+- **Camera2 API:** Defaults to `persist.tegra.camera2.manual=0` for rock-solid stock camera compatibility.
+
+---
+
+## License
+
+- Kernel source & modifications (`android_kernel_wiko_s9321`): **GPLv2**
+- Device tree, Power HAL, shims, and framework patches: **Apache License 2.0**
+- Proprietary vendor blobs (`proprietary_vendor_wiko_s9321`): Copyright respective owners (NVIDIA / Wiko / Tinno / Broadcom / Icera)
