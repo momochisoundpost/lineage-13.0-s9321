@@ -60,6 +60,7 @@ Tegra 4i (`T148`) was NVIDIA's only integrated LTE Cortex-A9 r4 SoC (4+1 SMP, 60
 | ZRAM Swap | **Working** | 768 MB LZO compressed swap (`swappiness=60`, `page-cluster=0`) |
 | Power Plan | **Working** | NVIDIA Shield-style **Power Plan** Settings applet (Max Perf / Optimized / Battery Saver / Custom CPU+GPU+cores+LP) |
 | Emojis | **Working** | Backported **Noto Color Emoji v2.047** (CBDT bitmap font) |
+| Vibration / Haptics | **Untested** | Likely not working (`max77660_haptic` mutex deadlock fixed in kernel, vibrator HAL untested) |
 | SELinux | **Enforcing** | Cold-boot `Enforcing`, zero restarting services |
 
 ---
